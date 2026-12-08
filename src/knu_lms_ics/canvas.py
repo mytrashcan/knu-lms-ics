@@ -1,7 +1,11 @@
 import json
 import logging
+import os
+import tempfile
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -67,6 +71,36 @@ class CanvasClient:
 
     def get(self, path: str, params=None):
         return self._json(self._request(path, params), path)
+
+    @contextmanager
+    def download(self, url: str, timeout: float = 120.0, max_bytes: int = 50 * 1024 * 1024):
+        """첨부 URL(만료되는 signed URL 포함)을 임시 파일로 내려받는다.
+
+        `with` 블록을 나가면 임시 파일은 지워진다 — 쓴 사람이 옮겨야 한다.
+        `max_bytes` 를 넘으면 중단하고 CanvasError — 잘린 파일을 정상 첨부로 저장하지 않는다.
+        """
+        tmp = tempfile.NamedTemporaryFile(prefix=".dl-", suffix=".part", delete=False)
+        tmp_path = Path(tmp.name)
+        total = 0
+        try:
+            with self._client.stream("GET", url, timeout=timeout, follow_redirects=True) as resp:
+                if resp.status_code >= 400:
+                    raise CanvasError(f"첨부 다운로드 HTTP {resp.status_code}", resp.status_code)
+                for chunk in resp.iter_bytes(256 * 1024):
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise CanvasError(f"첨부가 너무 큼 ({total} bytes > {max_bytes})")
+                    tmp.write(chunk)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            tmp.close()
+            yield {"bytes": total, "content_type": resp.headers.get("content-type", "")}, tmp_path
+        except httpx.TransportError as e:
+            raise CanvasError(f"첨부 다운로드 네트워크 오류 ({type(e).__name__})") from e
+        finally:
+            if not tmp.closed:
+                tmp.close()
+            tmp_path.unlink(missing_ok=True)
 
     def get_all(self, path: str, params=None) -> list:
         items: list = []
