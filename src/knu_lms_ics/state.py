@@ -11,7 +11,14 @@ STATE_FILE = "state.json"
 
 
 def _default() -> dict:
-    return {"consecutive_failures": 0, "alerted": False, "extract_cache": {}}
+    return {
+        "consecutive_failures": 0,
+        "alerted": False,
+        "extract_cache": {},
+        # Discord 알림용: 직전 실행의 이벤트 스냅샷과 마감 임박 알림 발송 기록
+        "events": {},
+        "reminders": {},
+    }
 
 
 class State:
@@ -38,6 +45,22 @@ class State:
     @property
     def extract_cache(self) -> dict:
         return self.data["extract_cache"]
+
+    @property
+    def events(self) -> dict[str, dict]:
+        return self.data.setdefault("events", {})
+
+    @events.setter
+    def events(self, value: dict[str, dict]) -> None:
+        self.data["events"] = value
+
+    @property
+    def reminders(self) -> dict[str, dict]:
+        return self.data.setdefault("reminders", {})
+
+    @reminders.setter
+    def reminders(self, value: dict[str, dict]) -> None:
+        self.data["reminders"] = value
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

@@ -10,8 +10,10 @@ from .collect import Collected, collect_all
 from .extract import build_extractors
 from .extract.base import AnnouncementOutcome
 from .extract.runner import ExtractionRunner, Usage
+from .diff import EventChange, consumed_buckets, diff, event_end, reminders, snapshot, to_iso, update_reminders
 from .feed import FeedError, build_calendar, remove_stale, validate, write_atomic
 from .models import CalEvent
+from .notify import build_messages, send
 from .overrides import OverridesError, apply_overrides, load_overrides
 from .settings import DEFAULT_FAILURE_ALERT_THRESHOLD, ConfigError, Settings, load_config
 from .state import State
@@ -30,10 +32,44 @@ class RunResult:
     override_warnings: list[str] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
     completed: bool = False
+    # Discord 알림: 이번 실행에서 보낸(또는 dry-run에서 보낼 예정인) 변화
+    changes: list[EventChange] = field(default_factory=list)
+    due_soon: list[tuple[CalEvent, int]] = field(default_factory=list)
+    messages: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
         return self.completed and not self.errors
+
+
+def _notify(settings: Settings, state: State, result: RunResult, now: datetime) -> None:
+    """Discord 알림 발송 + 상태 갱신. 전송 실패 시 기록을 남기지 않아 다음 실행에 재시도한다."""
+    if not state.events:
+        # 첫 실행은 기준선만 저장한다(알림 폭발 방지).
+        state.events = snapshot(result.events)
+        log.info("첫 실행: 이벤트 %d개를 기준선으로 저장", len(result.events))
+        return
+    if not result.messages:
+        state.events = snapshot(result.events)
+        state.reminders = update_reminders(state.reminders, result.events, now)
+        return
+    if not send(settings.notify_webhook_url, result.messages):
+        log.error("Discord 알림 전송 실패: 다음 실행에서 재시도")
+        return
+    log.info("Discord 알림 %d건 전송 (변화 %d, 임박 %d)",
+             len(result.messages), len(result.changes), len(result.due_soon))
+    state.events = snapshot(result.events)
+    state.reminders = update_reminders(state.reminders, result.events, now)
+    for ev, bucket in result.due_soon:
+        entry = state.reminders.setdefault(ev.uid, {"due": to_iso(event_end(ev)), "buckets": []})
+        due = to_iso(event_end(ev))
+        if entry.get("due") != due:
+            entry["buckets"] = []
+        entry["due"] = due
+        # 통과한 모든 구간을 소비 처리한다(D-3h 를 보낸 뒤 D-24h 가 또 나가지 않도록).
+        for done in consumed_buckets(ev, now, settings.remind_hours):
+            if done not in entry["buckets"]:
+                entry["buckets"].append(done)
 
 
 def run_once(settings: Settings, *, dry_run: bool, model: str, effort: str | None) -> RunResult:
@@ -60,6 +96,15 @@ def run_once(settings: Settings, *, dry_run: bool, model: str, effort: str | Non
         result.usage = runner.usage
         result.errors += extract_errors
         result.events, result.override_warnings = apply_overrides(collected.events + extracted, overrides, settings.uid_domain)
+
+        # 변화분 계산은 수집이 성공했을 때만 의미가 있다(실패 시 상태를 건드리지 않는다).
+        result.changes = diff(state.events, result.events, now)
+        result.due_soon = reminders(result.events, state.reminders, now, settings.remind_hours)
+        # due_soon 은 상태 기록용으로 남기고(중복 알림 방지), 메시지에서는 새 항목과 겹치는 줄을 뺀다.
+        result.messages = build_messages(result.changes, result.due_soon, now)
+        if not dry_run:
+            _notify(settings, state, result, now)
+
         if not dry_run:
             filename = f"{settings.feed_token}.ics"
             data = build_calendar(result.events, now)

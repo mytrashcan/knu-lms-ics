@@ -33,6 +33,15 @@ def print_report(result: RunResult) -> None:
         print(f"  {_when(ev):<32} {ev.summary}{loc}")
         print(f"  {'':<32} {ev.uid}")
 
+    print(f"\n== Discord 알림 변화 {len(result.changes)}건, 마감 임박 {len(result.due_soon)}건")
+    for change in result.changes:
+        extra = f" ({change.before} → {change.after})" if change.kind == "changed" and change.before else ""
+        print(f"  [{change.kind}] {change.summary}{extra}")
+    for ev, bucket in result.due_soon:
+        print(f"  [D-{bucket}h] {ev.summary}")
+    if not result.changes and not result.due_soon:
+        print("  (보낼 알림 없음 — 첫 실행이면 기준선 저장만 함)")
+
     print(f"\n== 시험 추출 (모델 {result.model}, effort {result.effort})")
     quiet = 0
     for o in result.outcomes:

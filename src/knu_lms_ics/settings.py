@@ -16,6 +16,7 @@ DEFAULT_EXAM_DURATION_MINUTES = 60
 DEFAULT_REVIEW_CONFIDENCE = ("low",)
 DEFAULT_EXCLUDE_TERM_KEYWORDS = ("비교과",)
 DEFAULT_FAILURE_ALERT_THRESHOLD = 3
+DEFAULT_REMIND_HOURS = (24, 3)
 FEED_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43,}$")
 DEFAULT_UID_DOMAIN = "knu-lms-ics"
 UID_DOMAIN_PATTERN = re.compile(r"^[A-Za-z0-9.-]+$")
@@ -32,6 +33,8 @@ class Settings:
     anthropic_api_key: str | None
     feed_token: str | None
     alert_webhook_url: str | None
+    notify_webhook_url: str | None
+    remind_hours: tuple[int, ...]
     uid_domain: str
     exam_model: str
     exam_effort: str | None
@@ -79,6 +82,19 @@ def _env_int(name: str, default: int) -> int:
         raise ConfigError(f"{name}는 정수여야 함") from e
 
 
+def _int_list(name: str, default: tuple[int, ...]) -> tuple[int, ...]:
+    raw = _env(name)
+    if raw is None:
+        return default
+    try:
+        values = tuple(sorted({int(p.strip()) for p in raw.split(",") if p.strip()}, reverse=True))
+    except ValueError as e:
+        raise ConfigError(f"{name}는 쉼표로 구분한 정수 목록이어야 함 (예: 24,3)") from e
+    if any(v < 1 for v in values):
+        raise ConfigError(f"{name}는 1 이상이어야 함")
+    return values or default
+
+
 def load_settings(require_feed: bool) -> Settings:
     base_url = _env("CANVAS_BASE_URL")
     token = _env("CANVAS_TOKEN")
@@ -102,6 +118,9 @@ def load_settings(require_feed: bool) -> Settings:
         anthropic_api_key=_env("ANTHROPIC_API_KEY"),
         feed_token=feed_token,
         alert_webhook_url=_env("ALERT_WEBHOOK_URL"),
+        # Discord 알림은 ALERT_WEBHOOK_URL 을 그대로 쓰거나 NOTIFY_WEBHOOK_URL 로 분리한다.
+        notify_webhook_url=_env("NOTIFY_WEBHOOK_URL") or _env("ALERT_WEBHOOK_URL"),
+        remind_hours=_int_list("REMIND_HOURS", DEFAULT_REMIND_HOURS),
         uid_domain=uid_domain,
         exam_model=_env("EXAM_MODEL") or DEFAULT_MODEL,
         exam_effort=None if effort == EFFORT_NONE else effort,
