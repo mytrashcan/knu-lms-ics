@@ -8,7 +8,9 @@ from pathlib import Path
 
 from .report import print_report
 from .run import run_once
-from .settings import EFFORT_LEVELS, EFFORT_NONE, ConfigError, load_dotenv, load_settings
+from .settings import (
+    EFFORT_LEVELS, EFFORT_NONE, ConfigError, load_config, load_dotenv, load_settings,
+)
 
 QUIET_LOGGERS = ("httpx", "httpx2", "httpcore", "anthropic")
 
@@ -32,6 +34,33 @@ def print_providers() -> int:
     return 0
 
 
+def _organize_assignments(settings, args) -> int:
+    """과제를 `--out/<과목>/<과제>/` 로 정리한다. 첨부 원본 + 추출 텍스트 + README.md."""
+    import json
+
+    from .assignments import organize
+    from .collect import fetch_courses
+    from .canvas import CanvasClient, CanvasError
+
+    app = load_config(Path("config/config.yaml"))
+    with CanvasClient(settings.canvas_base_url, settings.canvas_token) as client:
+        courses, _ = fetch_courses(client, app)
+        result = organize(
+            client, settings.canvas_base_url, courses, Path(args.out),
+            only_unsubmitted=not args.all, force=args.force,
+        )
+    for a in result.assignments:
+        due = a.due_at.strftime("%m/%d %H:%M") if a.due_at else "-"
+        print(f"  {due}  {a.name}")
+    print(json.dumps({
+        "assignments": len(result.assignments),
+        "downloaded": result.downloaded,
+        "existing": result.skipped_existing,
+        "failed": result.failed,
+    }, ensure_ascii=False))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["providers"]:
@@ -44,6 +73,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--provider", help="LLM 백엔드 (기본: LLM_PROVIDER). `providers` 로 목록 확인")
     parser.add_argument("--effort", choices=[*EFFORT_LEVELS, EFFORT_NONE], help="effort (none이면 보내지 않음)")
     parser.add_argument("--env-file", default=".env", help="환경변수 파일 (이미 설정된 값이 우선)")
+    parser.add_argument("--assignments", action="store_true",
+                        help="피드 대신 과제를 내려받아 과제별 폴더로 정리한다")
+    parser.add_argument("--out", default="assignments", help="과제 정리 위치 (--assignments 와 함께)")
+    parser.add_argument("--all", action="store_true", help="제출 완료한 과제도 포함 (--assignments 와 함께)")
+    parser.add_argument("--force", action="store_true", help="기존 첨부도 다시 내려받음")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -60,6 +94,9 @@ def main(argv: list[str] | None = None) -> int:
         settings = replace(settings, llm_provider=args.provider)
     model = args.model or settings.exam_model
     effort = settings.exam_effort if args.effort is None else (None if args.effort == EFFORT_NONE else args.effort)
+
+    if args.assignments:
+        return _organize_assignments(settings, args)
 
     if args.dry_run:
         result = run_once(settings, dry_run=True, model=model, effort=effort)

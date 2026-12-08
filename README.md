@@ -195,6 +195,30 @@ uv run knu-lms-ics --dry-run --model claude-haiku-5-5 --effort medium
 uv run pytest
 ```
 
+## 과제 내려받기
+
+플래너는 마감만 알려줍니다. 과제 설명·첨부·제출 형식까지 보려면 `--assignments` 로 과제별 폴더를 만듭니다.
+
+```bash
+uv run knu-lms-ics --assignments              # 미제출 과제만
+uv run knu-lms-ics --assignments --all        # 제출 완료 포함
+uv run knu-lms-ics --assignments --out ~/lms  # 위치 지정
+```
+
+```
+<out>/
+└─ 운영체제/
+   └─ AVL 트리 구현/
+      ├─ README.md            # 마감·배점·제출 형식·허용 확장자·LMS 링크
+      ├─ attachments/         # 원본 첨부 (PDF, ZIP …)
+      └─ text/                # 첨부에서 뽑은 텍스트 (PDF/docx/pptx/xlsx/hwpx)
+```
+
+- 첨부 URL은 만료되는 signed URL 이라 **수집한 그 실행에서 바로 내려받습니다.**
+- 50MB를 넘는 첨부는 잘린 파일을 남기지 않고 건너뜁니다.
+- 이미 받은 파일은 다시 받지 않습니다(`--force` 로 강제).
+- 압축파일 안의 코드까지는 풀지 않습니다 — 필요하면 `attachments/` 에서 직접 엽니다.
+
 ## 주기 실행 (크론)
 
 워커를 상주시키지 않고 크론 한 줄로 돌리는 방법이 더 단순합니다. `--once` 는 한 번 수집·알림 후 종료합니다.
