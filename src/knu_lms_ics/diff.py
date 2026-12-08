@@ -186,6 +186,17 @@ def reminders(
     return out
 
 
+def in_quiet_hours(now: datetime, quiet_hours: tuple[int, int] | None) -> bool:
+    """Asia/Seoul 기준 조용 시간 판정. `(23, 8)` 은 자정을 넘어가는 구간을 뜻한다."""
+    if not quiet_hours:
+        return False
+    start, end = quiet_hours
+    hour = now.astimezone(KST).hour
+    if start < end:
+        return start <= hour < end
+    return hour >= start or hour < end
+
+
 def consumed_buckets(ev: CalEvent, now: datetime, buckets: tuple[int, ...]) -> list[int]:
     """이 시점에 의미가 없어진(더 이상 알릴 필요 없는) 구간들까지 함께 소비 처리한다."""
     return due_buckets(ev, now, buckets)

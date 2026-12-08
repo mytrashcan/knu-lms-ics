@@ -10,9 +10,12 @@ from .collect import Collected, collect_all
 from .extract import build_extractors
 from .extract.base import AnnouncementOutcome
 from .extract.runner import ExtractionRunner, Usage
-from .diff import EventChange, consumed_buckets, diff, event_end, reminders, snapshot, to_iso, update_reminders
+from .diff import (
+    EventChange, consumed_buckets, diff, event_end, in_quiet_hours, reminders, snapshot, to_iso, update_reminders,
+)
+from .digest import build_digest, digest_due
 from .feed import FeedError, build_calendar, remove_stale, validate, write_atomic
-from .models import CalEvent
+from .models import CalEvent, KST
 from .notify import build_messages, send
 from .overrides import OverridesError, apply_overrides, load_overrides
 from .settings import DEFAULT_FAILURE_ALERT_THRESHOLD, ConfigError, Settings, load_config
@@ -36,6 +39,7 @@ class RunResult:
     changes: list[EventChange] = field(default_factory=list)
     due_soon: list[tuple[CalEvent, int]] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
+    digest: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -43,17 +47,23 @@ class RunResult:
 
 
 def _notify(settings: Settings, state: State, result: RunResult, now: datetime) -> None:
-    """Discord 알림 발송 + 상태 갱신. 전송 실패 시 기록을 남기지 않아 다음 실행에 재시도한다."""
+    """Discord 알림 발송 + 상태 갱신. 전송 실패 시 기록을 남기지 않아 다음 실행에 재시도한다.
+
+    알림은 두 종류다: 변화 알림(messages)과 아침 요약(digest). 어느 하나라도 실패하면
+    스냅샷·요약 날짜를 갱신하지 않으므로 다음 실행에서 그대로 재시도된다.
+    """
     if not state.events:
-        # 첫 실행은 기준선만 저장한다(알림 폭발 방지).
+        # 첫 실행은 기준선만 저장한다(알림 폭발 방지). 요약은 보낼 수 있다(기준선과 무관).
         state.events = snapshot(result.events)
         log.info("첫 실행: 이벤트 %d개를 기준선으로 저장", len(result.events))
+        if result.digest:
+            _send_digest(settings, state, result, now)
         return
-    if not result.messages:
+    if not result.messages and not result.digest:
         state.events = snapshot(result.events)
         state.reminders = update_reminders(state.reminders, result.events, now)
         return
-    if not send(settings.notify_webhook_url, result.messages):
+    if result.messages and not send(settings.notify_webhook_url, result.messages):
         log.error("Discord 알림 전송 실패: 다음 실행에서 재시도")
         return
     log.info("Discord 알림 %d건 전송 (변화 %d, 임박 %d)",
@@ -70,10 +80,26 @@ def _notify(settings: Settings, state: State, result: RunResult, now: datetime) 
         for done in consumed_buckets(ev, now, settings.remind_hours):
             if done not in entry["buckets"]:
                 entry["buckets"].append(done)
+    if result.digest:
+        _send_digest(settings, state, result, now)
 
 
-def run_once(settings: Settings, *, dry_run: bool, model: str, effort: str | None) -> RunResult:
-    now = datetime.now(timezone.utc)
+def _send_digest(settings: Settings, state: State, result: RunResult, now: datetime) -> None:
+    """아침 요약 전송. 성공해야만 '오늘 보냄'을 기록한다."""
+    if not result.digest:
+        return
+    if not send(settings.notify_webhook_url, [result.digest]):
+        log.error("아침 요약 전송 실패: 다음 실행에서 재시도")
+        return
+    state.data["digest_last_sent"] = now.astimezone(KST).date().isoformat()
+    log.info("아침 요약 전송")
+
+
+def run_once(
+    settings: Settings, *, dry_run: bool, model: str, effort: str | None, now: datetime | None = None
+) -> RunResult:
+    # now 는 테스트 주입용. 운영 경로에서는 항상 현재 시각을 쓴다.
+    now = now or datetime.now(timezone.utc)
     result = RunResult(model=model, effort=effort)
     state = State.load(settings.data_dir)
     threshold = DEFAULT_FAILURE_ALERT_THRESHOLD
@@ -100,8 +126,14 @@ def run_once(settings: Settings, *, dry_run: bool, model: str, effort: str | Non
         # 변화분 계산은 수집이 성공했을 때만 의미가 있다(실패 시 상태를 건드리지 않는다).
         result.changes = diff(state.events, result.events, now)
         result.due_soon = reminders(result.events, state.reminders, now, settings.remind_hours)
-        # due_soon 은 상태 기록용으로 남기고(중복 알림 방지), 메시지에서는 새 항목과 겹치는 줄을 뺀다.
+        # 조용 시간에는 임박 알림만 보류한다. due_soon 을 비워 두면 _notify 가 발송 기록을 남기지 않으므로
+        # 조용 시간이 끝난 첫 실행에서 같은 임박 알림이 정상적으로 나간다(변화 알림은 그대로 보낸다).
+        if in_quiet_hours(now, settings.quiet_hours):
+            result.due_soon = []
         result.messages = build_messages(result.changes, result.due_soon, now)
+        # 아침 요약: 변화 알림과 별개로, 그날 마감이 있으면 한 번 더 알린다.
+        if digest_due(state, now, settings.digest_at):
+            result.digest = build_digest(result.events, now)
         if not dry_run:
             _notify(settings, state, result, now)
 

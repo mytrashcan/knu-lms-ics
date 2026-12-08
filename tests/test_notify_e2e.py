@@ -83,12 +83,17 @@ def settings_for(tmp_path, url):
         "OUT_DIR": str(tmp_path / "out"),
         "NOTIFY_WEBHOOK_URL": f"{url}/webhook",
         "REMIND_HOURS": "24,3",
+        "DIGEST_AT": "off",  # 요약은 별도 테스트에서 시각을 주입해 검증한다
+        "QUIET_HOURS": "",
         "CONFIG_PATH": str(tmp_path / "missing.yaml"),
         "OVERRIDES_PATH": str(tmp_path / "missing-overrides.yaml"),
     }
     for k, v in env.items():
         import os
-        os.environ[k] = v
+        if v == "":
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
     os.environ.pop("ANTHROPIC_API_KEY", None)
     return load_settings(require_feed=True)
 

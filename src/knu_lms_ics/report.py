@@ -42,6 +42,10 @@ def print_report(result: RunResult) -> None:
     if not result.changes and not result.due_soon:
         print("  (보낼 알림 없음 — 첫 실행이면 기준선 저장만 함)")
 
+    if result.digest:
+        print("\n== 아침 요약 (dry-run: 전송하지 않음)")
+        print(result.digest)
+
     print(f"\n== 시험 추출 (모델 {result.model}, effort {result.effort})")
     quiet = 0
     for o in result.outcomes:

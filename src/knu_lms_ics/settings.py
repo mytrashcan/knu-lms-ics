@@ -17,6 +17,9 @@ DEFAULT_REVIEW_CONFIDENCE = ("low",)
 DEFAULT_EXCLUDE_TERM_KEYWORDS = ("비교과",)
 DEFAULT_FAILURE_ALERT_THRESHOLD = 3
 DEFAULT_REMIND_HOURS = (24, 3)
+QUIET_PATTERN = re.compile(r"^(\d{1,2})\s*-\s*(\d{1,2})$")
+DIGEST_PATTERN = re.compile(r"^(\d{1,2}):(\d{2})$")
+DEFAULT_DIGEST_AT = "08:00"
 FEED_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43,}$")
 DEFAULT_UID_DOMAIN = "knu-lms-ics"
 UID_DOMAIN_PATTERN = re.compile(r"^[A-Za-z0-9.-]+$")
@@ -35,6 +38,8 @@ class Settings:
     alert_webhook_url: str | None
     notify_webhook_url: str | None
     remind_hours: tuple[int, ...]
+    quiet_hours: tuple[int, int] | None
+    digest_at: tuple[int, int] | None
     uid_domain: str
     exam_model: str
     exam_effort: str | None
@@ -95,6 +100,38 @@ def _int_list(name: str, default: tuple[int, ...]) -> tuple[int, ...]:
     return values or default
 
 
+def _quiet_hours(name: str = "QUIET_HOURS") -> tuple[int, int] | None:
+    """`23-8` 형태(Asia/Seoul). 비우면 조용 시간 없음."""
+    raw = _env(name)
+    if raw is None:
+        return None
+    match = QUIET_PATTERN.match(raw)
+    if not match:
+        raise ConfigError(f"{name}는 '23-8' 형식이어야 함")
+    start, end = int(match.group(1)), int(match.group(2))
+    if not (0 <= start <= 23 and 0 <= end <= 24):
+        raise ConfigError(f"{name}의 시각은 0~24 사이여야 함")
+    if start == end:
+        raise ConfigError(f"{name}의 시작과 끝이 같으면 하루 종일 침묵이 됨")
+    return start, end
+
+
+def _digest_at(name: str = "DIGEST_AT") -> tuple[int, int] | None:
+    """`08:00` 형태(Asia/Seoul). `off` 또는 빈 값이면 아침 요약을 보내지 않는다."""
+    raw = _env(name)
+    if raw is None:
+        raw = DEFAULT_DIGEST_AT
+    if raw.lower() in ("off", "none", "false", "0"):
+        return None
+    match = DIGEST_PATTERN.match(raw)
+    if not match:
+        raise ConfigError(f"{name}는 'HH:MM' 또는 'off' 여야 함")
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ConfigError(f"{name}의 시각이 범위를 벗어남")
+    return hour, minute
+
+
 def load_settings(require_feed: bool) -> Settings:
     base_url = _env("CANVAS_BASE_URL")
     token = _env("CANVAS_TOKEN")
@@ -121,6 +158,10 @@ def load_settings(require_feed: bool) -> Settings:
         # Discord 알림은 ALERT_WEBHOOK_URL 을 그대로 쓰거나 NOTIFY_WEBHOOK_URL 로 분리한다.
         notify_webhook_url=_env("NOTIFY_WEBHOOK_URL") or _env("ALERT_WEBHOOK_URL"),
         remind_hours=_int_list("REMIND_HOURS", DEFAULT_REMIND_HOURS),
+        # 시험 기간 밤중 알림은 소음이다 — 임박 알림만 이 시간대에 보류한다(변화 알림은 그대로).
+        quiet_hours=_quiet_hours(),
+        # 아침 요약: 하루 한 번, 변화가 없어도 "오늘/이번 주 마감"을 보낸다.
+        digest_at=_digest_at(),
         uid_domain=uid_domain,
         exam_model=_env("EXAM_MODEL") or DEFAULT_MODEL,
         exam_effort=None if effort == EFFORT_NONE else effort,
