@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from .diff import event_end
+from .diff import event_end, is_submitted
 from .models import KST, CalEvent
 
 DAY_WINDOW = timedelta(hours=24)
@@ -45,7 +45,7 @@ def sections(events: list[CalEvent], now: datetime, unsubmitted_only: bool = Tru
     today = now.astimezone(KST).date()
     live = [
         ev for ev in events
-        if event_end(ev) > now and not (unsubmitted_only and ev.summary.startswith("✅ "))
+        if event_end(ev) > now and not (unsubmitted_only and is_submitted(ev))
     ]
     live.sort(key=lambda ev: event_end(ev))
 

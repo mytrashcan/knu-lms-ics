@@ -154,8 +154,18 @@ def _human(value: datetime | date | str | None) -> str:
     return str(value or "-")
 
 
+def is_submitted(ev: CalEvent) -> bool:
+    """ICS 요약의 `✅ ` 접두가 제출 완료 표시다(collect.py 의 SUBMITTED_MARK).
+
+    플래너가 주는 제출 여부를 이벤트로 옮길 때 유일한 채널이 요약 문자열이라 여기서 판정한다.
+    """
+    return ev.summary.startswith("✅ ")
+
+
 def due_buckets(ev: CalEvent, now: datetime, buckets: tuple[int, ...]) -> list[int]:
     """지금 시점에 '마감 임박' 구간에 들어온 버킷들(예: 24시간 전, 3시간 전)."""
+    if is_submitted(ev):
+        return []  # 이미 낸 과제를 "곧 마감"이라고 재촉하지 않는다
     remaining = event_end(ev) - now
     if remaining.total_seconds() <= 0:
         return []
