@@ -5,6 +5,7 @@ from pathlib import Path
 
 import yaml
 
+DEFAULT_PROVIDER = "anthropic"
 DEFAULT_MODEL = "claude-sonnet-5-5"
 DEFAULT_EFFORT = "low"
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
@@ -41,6 +42,7 @@ class Settings:
     quiet_hours: tuple[int, int] | None
     digest_at: tuple[int, int] | None
     uid_domain: str
+    llm_provider: str
     exam_model: str
     exam_effort: str | None
     interval_minutes: int
@@ -163,7 +165,9 @@ def load_settings(require_feed: bool) -> Settings:
         # 아침 요약: 하루 한 번, 변화가 없어도 "오늘/이번 주 마감"을 보낸다.
         digest_at=_digest_at(),
         uid_domain=uid_domain,
-        exam_model=_env("EXAM_MODEL") or DEFAULT_MODEL,
+        # LLM_PROVIDER 로 백엔드를 고르고, 모델명은 LLM_MODEL(구 EXAM_MODEL 호환)
+        llm_provider=_env("LLM_PROVIDER") or DEFAULT_PROVIDER,
+        exam_model=_env("LLM_MODEL") or _env("EXAM_MODEL") or DEFAULT_MODEL,
         exam_effort=None if effort == EFFORT_NONE else effort,
         interval_minutes=interval,
         data_dir=Path(_env("DATA_DIR") or "data"),

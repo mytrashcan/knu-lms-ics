@@ -2,8 +2,6 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-import anthropic
-
 from .alert import Alerter
 from .canvas import CanvasClient, CanvasError
 from .collect import Collected, collect_all
@@ -14,6 +12,8 @@ from .diff import (
     EventChange, consumed_buckets, diff, event_end, in_quiet_hours, reminders, snapshot, to_iso, update_reminders,
 )
 from .digest import build_digest, digest_due
+from .llm import build_backend
+from .llm.base import LLMError
 from .feed import FeedError, build_calendar, remove_stale, validate, write_atomic
 from .models import CalEvent, KST
 from .notify import build_messages, send
@@ -40,10 +40,23 @@ class RunResult:
     due_soon: list[tuple[CalEvent, int]] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
     digest: str | None = None
+    provider: str = "none"
 
     @property
     def ok(self) -> bool:
         return self.completed and not self.errors
+
+
+def _build_llm(settings: Settings):
+    """설정된 provider 로 LLM 백엔드를 만든다. 실패해도 수집·피드는 계속 진행한다."""
+    try:
+        backend = build_backend(settings.llm_provider, settings.exam_model, settings.exam_effort)
+    except LLMError as e:
+        log.warning("LLM 백엔드 없음(%s): 시험 추출을 건너뛰고 캐시된 결과만 씀 — %s",
+                    settings.llm_provider, e)
+        return None
+    log.info("LLM 백엔드: %s / %s", backend.provider, backend.model)
+    return backend
 
 
 def _notify(settings: Settings, state: State, result: RunResult, now: datetime) -> None:
@@ -110,9 +123,8 @@ def run_once(
         with CanvasClient(settings.canvas_base_url, settings.canvas_token) as canvas:
             collected = collect_all(canvas, settings.canvas_base_url, cfg, now, settings.uid_domain)
         result.collected = collected
-        client = anthropic.Anthropic(api_key=settings.anthropic_api_key) if settings.anthropic_api_key else None
-        if client is None:
-            log.warning("ANTHROPIC_API_KEY 없음: 시험 추출을 건너뛰고 캐시된 결과만 씀")
+        client = _build_llm(settings)
+        result.provider = getattr(client, "provider", "none")
         runner = ExtractionRunner(
             client, model, effort, build_extractors(cfg, settings.uid_domain), state.extract_cache, write_cache=not dry_run
         )
@@ -158,8 +170,9 @@ def run_once(
         result.errors.append(f"예상하지 못한 오류, 기존 피드 유지: {type(e).__name__}")
     u = result.usage
     log.info(
-        "Claude 사용량: 호출 %d회, 입력 %d, 출력 %d, 캐시 읽기 %d, 캐시 쓰기 %d (모델 %s, effort %s)",
-        u.calls, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, model, effort,
+        "LLM 사용량: 호출 %d회, 입력 %d, 출력 %d, 캐시 읽기 %d, 캐시 쓰기 %d (provider %s, 모델 %s, effort %s)",
+        u.calls, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens,
+        settings.llm_provider, model, effort,
     )
     for err in result.errors:
         log.error(err)

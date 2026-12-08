@@ -1,5 +1,8 @@
 import argparse
 import logging
+from dataclasses import replace
+import os
+import sys
 import time
 from pathlib import Path
 
@@ -12,11 +15,33 @@ QUIET_LOGGERS = ("httpx", "httpx2", "httpcore", "anthropic")
 log = logging.getLogger("knu_lms_ics")
 
 
+def print_providers() -> int:
+    """어떤 LLM 백엔드를 지금 쓸 수 있는지 보여준다(키 값은 절대 출력하지 않는다)."""
+    from .llm import CLI_COMMANDS, PRESETS, available_providers
+
+    names = available_providers()
+    print(f"사용 가능: {', '.join(names) if names else '(없음)'}\n")
+    for name, (base_url, key_env, default_model) in PRESETS.items():
+        mark = "✓" if name in names else " "
+        url = base_url or "(CUSTOM_LLM_BASE_URL)"
+        print(f" [{mark}] {name:<12} {key_env:<22} 기본모델={default_model or '-':<34} {url if name != 'anthropic' else ''}")
+    for name, (command, _) in CLI_COMMANDS.items():
+        mark = "✓" if name in names else " "
+        print(f" [{mark}] {name:<12} {' '.join(command):<48} (CLI, API 키 불필요)")
+    print(f"\n현재 선택: LLM_PROVIDER = {os.environ.get('LLM_PROVIDER') or 'anthropic'}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["providers"]:
+        load_dotenv(Path(".env"))
+        return print_providers()
     parser = argparse.ArgumentParser(prog="knu-lms-ics", description="KNU LMS 일정을 ICS 피드로 만든다")
     parser.add_argument("--once", action="store_true", help="한 번만 실행하고 끝냄")
     parser.add_argument("--dry-run", action="store_true", help="피드·캐시를 쓰지 않고 수집·추출 결과만 출력")
-    parser.add_argument("--model", help="시험 추출 모델 (기본: EXAM_MODEL)")
+    parser.add_argument("--model", help="시험 추출 모델 (기본: LLM_MODEL, 구 EXAM_MODEL)")
+    parser.add_argument("--provider", help="LLM 백엔드 (기본: LLM_PROVIDER). `providers` 로 목록 확인")
     parser.add_argument("--effort", choices=[*EFFORT_LEVELS, EFFORT_NONE], help="effort (none이면 보내지 않음)")
     parser.add_argument("--env-file", default=".env", help="환경변수 파일 (이미 설정된 값이 우선)")
     args = parser.parse_args(argv)
@@ -31,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         log.error("설정 오류: %s", e)
         return 2
+    if args.provider:
+        settings = replace(settings, llm_provider=args.provider)
     model = args.model or settings.exam_model
     effort = settings.exam_effort if args.effort is None else (None if args.effort == EFFORT_NONE else args.effort)
 

@@ -89,6 +89,33 @@ ICS 피드는 "현재 상태 전체"를 보여주지만, 매일 확인하지 않
 
 `--dry-run`에서도 어떤 알림이 나갈지 결과에 함께 출력되므로, 웹훅 없이 먼저 확인할 수 있습니다.
 
+### LLM 백엔드
+
+시험 일정 추출 모델은 `LLM_PROVIDER` 하나로 바꿉니다. 추출기·캐시·검증 코드는 그대로이고,
+호출 방식만 `src/knu_lms_ics/llm/` 아래 구현이 바꿔치기됩니다.
+
+| provider | 필요한 값 | 비고 |
+|---|---|---|
+| `anthropic` | `ANTHROPIC_API_KEY` | 기본. 네이티브 구조화 출력(`messages.parse`) 사용 |
+| `commandcode` | `COMMANDCODE_API_KEY` | OpenAI 호환 엔드포인트 |
+| `openrouter` | `OPENROUTER_API_KEY` | |
+| `openai` | `OPENAI_API_KEY` | |
+| `deepseek` | `DEEPSEEK_API_KEY` | |
+| `qwen` | `DASHSCOPE_API_KEY` | QwenCloud(구 DashScope 국제판) |
+| `custom` | `CUSTOM_LLM_BASE_URL`, `CUSTOM_LLM_API_KEY` | 사내 게이트웨이 등 |
+| `codex` | 없음(CLI 로그인) | `codex exec` 서브프로세스 |
+| `claude-cli` | 없음(CLI 로그인) | `claude -p` 서브프로세스 |
+
+```bash
+uv run knu-lms-ics providers      # 현재 환경에서 쓸 수 있는 provider 목록
+uv run knu-lms-ics --dry-run --provider openrouter --model anthropic/claude-sonnet-4.5
+```
+
+- OpenAI 호환 서버는 `response_format=json_schema` 를 먼저 시도하고, 400/422로 거부하면
+  프롬프트에 스키마를 넣어 재시도합니다(`LLM_JSON_SCHEMA=0` 으로 항상 프롬프트 방식을 강제).
+- CLI provider(`codex`, `claude-cli`)는 API 키 없이 구독 로그인만으로 돌릴 때 씁니다.
+- `LLM_BASE_URL` 로 anthropic 게이트웨이 주소를 바꿀 수 있습니다.
+
 ### 아침 요약
 
 변화 알림만 있으면 "오늘은 아무 말이 없네"를 "할 일 없음"으로 오해합니다. 그래서 하루 한 번(`DIGEST_AT`, 기본 08:00) 그날·내일·이번 주 마감을 모아 보냅니다.
@@ -124,7 +151,9 @@ __이번 주__
 |---|---|
 | `CANVAS_BASE_URL` | Canvas 주소. 과목 페이지 주소창의 `https://<호스트>/courses/<id>`에서 호스트 부분 |
 | `CANVAS_TOKEN` | Canvas 액세스 토큰 |
-| `ANTHROPIC_API_KEY` | Claude API 키. 비워 두면 시험 추출을 건너뛰고 캐시된 결과만 사용합니다 |
+| `LLM_PROVIDER` | 시험 추출에 쓸 LLM 백엔드. 기본 `anthropic`. 아래 **LLM 백엔드** 절 참고 |
+| `LLM_MODEL` | 모델명. 구 `EXAM_MODEL` 도 계속 동작합니다 |
+| `ANTHROPIC_API_KEY` | `anthropic` provider 키. 비워 두면 시험 추출을 건너뛰고 캐시된 결과만 사용합니다 |
 | `FEED_TOKEN` | 피드 파일 이름. 32바이트 이상 랜덤 값 (생성 방법은 아래) |
 | `UID_DOMAIN` | 이벤트 UID의 `@` 뒤에 붙는 값. 피드를 서빙하는 도메인을 쓰면 됩니다. 기본 `knu-lms-ics` |
 | `ALERT_WEBHOOK_URL` | 연속 실패 알림을 보낼 디스코드 웹훅 URL. 비워 두면 로그로만 남깁니다 |

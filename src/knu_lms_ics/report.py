@@ -46,7 +46,7 @@ def print_report(result: RunResult) -> None:
         print("\n== 아침 요약 (dry-run: 전송하지 않음)")
         print(result.digest)
 
-    print(f"\n== 시험 추출 (모델 {result.model}, effort {result.effort})")
+    print(f"\n== 시험 추출 (모델 {result.model}, effort {result.effort}, provider {result.provider})")
     quiet = 0
     for o in result.outcomes:
         if not o.candidates and o.source != "failed":
@@ -72,7 +72,7 @@ def print_report(result: RunResult) -> None:
 
     u = result.usage
     print(
-        f"\n== Claude 사용량: 호출 {u.calls}회, 입력 {u.input_tokens}, 출력 {u.output_tokens}, "
+        f"\n== LLM 사용량: 호출 {u.calls}회, 입력 {u.input_tokens}, 출력 {u.output_tokens}, "
         f"캐시 읽기 {u.cache_read_tokens}, 캐시 쓰기 {u.cache_write_tokens}"
     )
     for w in result.override_warnings:
